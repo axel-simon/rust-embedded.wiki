@@ -1,0 +1,1 @@
+This repository exemplifies how to write embedded code for safety-critical robotics applications. The contribution lies in the setup of the firmware rather than the firmware itself. However, the repository features a fully functional field-oriented motor controller with a simplified DS402 state machine that can form the starting point of more bespoke firmwares.

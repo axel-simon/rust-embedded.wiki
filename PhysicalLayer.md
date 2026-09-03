@@ -1,6 +1,6 @@
 # Physical Implementation of Communication Links
 
-This section explores physical media, like UART and Ethernet topologies, to connect a set of motor controllers. This article focusses on the question of keeping the transmission delays low as motivated in the section on [communication](CommunicationSetup.md).
+This section explores physical media, like UART and Ethernet topologies, to connect a set of motor controllers. This article focusses on the question of keeping the transmission delays low as motivated in the section on [communication](CommunicationSetup).
 
 Assume the following robot hardware:
 
@@ -646,7 +646,7 @@ xychart-beta
 
 All underlying formulas turn out linear in $N$ except one: the 1G-BaseT1 backbone's command message, which is quadratic. The reason is store-and-forward of control messages; every other design inspects only a fixed-size header before relaying. The 1G-backbone's *command* message is the one case where a switch must buffer the *entire*, $N$-dependent frame before relaying it — at *every* one of the $N$ hops — so a linearly-growing per-hop cost is paid a linearly-growing number of times, and the two multiply into $N^2$.
 
-Within the 100MBit/s Ethernet solutions, EtherCAT (orange line) is the winner when it comes to latency.  It is important to understand that two Ethernet frames must be sent per control loop iteration: one for the control message and one for the status message (see the article on [Communication Setup for Robotics](CommunicationSetup.md) for why control and status information must be transmitted in separate messages). That is why the graph and the "Sum" column of the table shows the sum of the two latencies, even for EtherCAT.
+Within the 100MBit/s Ethernet solutions, EtherCAT (orange line) is the winner when it comes to latency.  It is important to understand that two Ethernet frames must be sent per control loop iteration: one for the control message and one for the status message (see the article on [Communication Setup for Robotics](CommunicationSetup) for why control and status information must be transmitted in separate messages). That is why the graph and the "Sum" column of the table shows the sum of the two latencies, even for EtherCAT.
 
 However, there is one caveat: The EtherCAT controller must reside inside the MCU to enjoy the lowest latency. In this case, it should be easy to update the status message at the rate of the positioning loop (e.g. 10kHz) and have the EtherCAT peripheral grab the most recently published value when an Ethernet frame passes through. In contrast, if the EtherCAT controller is external and connected over SPI (red line), the latency introduced by the SPI transaction erases most of the EtherCAT advantage. Vendors will bring more MCUs with EtherCAT on the market, so using an external EtherCAT controller for the time being could be part of a longer-term strategy. EtherCAT is a winner if a very large number of nodes need to be connected (e.g. one bus that connects all limbs).
 

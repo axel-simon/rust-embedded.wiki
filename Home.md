@@ -11,28 +11,28 @@ This repository proposes a different way of programming embedded, safety-critica
 
 ## Safety-Critical Systems require Unit Tests at the Firmware Level
 
-Main article: [Safety-Critical Software Architecture: A Case for Firmware-Level Unit Testing](SafetyCritical.md)
+Main article: [Safety-Critical Software Architecture: A Case for Firmware-Level Unit Testing](SafetyCritical)
 
 For a competitive product, a team must be able to cut a new software release rapidly, without resorting to time-intensive testing procedures. In the article, I argue that safety-critical systems will eventually impose many properties that must hold in every release and that these properties must be implemented as unit tests at the firmware level in order to ensure that these testing obligations doesn't slow down cutting a new release.
 
 ## A Controls System should use an RTIC-only Concurrency Model and not Embassy's Executor
 
-Main article: [Concurrency in Embedded Systems for Robots](ConcurrencyModel.md)
+Main article: [Concurrency in Embedded Systems for Robots](ConcurrencyModel)
 
 RTIC provides a way to define a concurrent system where resources are shared through a priority-ceiling protocol. Embassy's executor uses an coorporative multi-tasking model.  Robotics firmware is mostly a control system that periodically performs corrective actions with hard real-time constraints. I argue that a Robotic application is better served with the RTIC priority-ceiling concurrency model.
 
 ## Unit Testing at the Firmware Level
 
-Main article: [Unit Testing at the Firmware Level](FirmwareLevelUnitTesting.md)
+Main article: [Unit Testing at the Firmware Level](FirmwareLevelUnitTesting)
 
 ## Communication Setup for Robotics: A case for UART/Ethernet and against EtherCAT
 
-Main article: [Communication Setup for Robotics](CommunicationSetup.md)
+Main article: [Communication Setup for Robotics](CommunicationSetup)
 
 In modern robotics, an AI provides a policy to command the actuators of a robot. The control loop consists of reporting the sensor and motor positions to a central host that then evaluates the policy to determine the next motor commands. Decreasing the control loop period increases the bandwidth of the the controller and thereby the dexterity of the robot. We discuss how communication delays affect the control loop bandwidth and how to keep the delays low.
 
 ## The Most Scrappy Way to Talk To Your Limbs
 
-Main article: [Physical Implementation of Communication Links](PhysicalLayer.md)
+Main article: [Physical Implementation of Communication Links](PhysicalLayer)
 
 Higher Ethernet speeds also lower the delays that packets experience during transmission. We detail a 100MBit/s Ethernet solution using automotive 100Base-T1 connections that allows for a daisy chain of motor and sensor boards without relying on cut-through Ethernet switches or other hardware-intense solutions like EtherCAT.

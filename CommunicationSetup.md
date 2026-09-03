@@ -44,7 +44,7 @@ An alternative connection between aggregate controller and the motor boards is a
 
 The duration labelled "motor traffic" and "host traffic" can now be extended so that they end when a transmission in the same direction (status messages or control message) is about to start again. The interesting observation here is that a UART protocol is possible that is suitable for a shared medium or bi-directional medium by changing the "motor traffic" and "host traffic" durations. Note that nothing changes around sending status and control messages: a bi-directional bus does not help to speed these operations up.
 
-Connecting motor board using Ethernet is similar to the bidirectional communications discussed in this section. Please see [PhysicalLayer.md](PhysicalLayer.md) for more details.
+Connecting motor board using Ethernet is similar to the bidirectional communications discussed in this section. Please see [PhysicalLayer.md](PhysicalLayer) for more details.
 
 ## EtherCAT: The Elephant in the Room
 

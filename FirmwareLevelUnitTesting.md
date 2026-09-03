@@ -1,6 +1,6 @@
 # Unit Testing at the Firmware Level
 
-[SafetyCritical.md](SafetyCritical.md) argues why safety-critical robotics firmware needs unit tests that exercise the whole application, not just individual functions in isolation. This page is about how that is actually done in this repository, end to end, without any hardware attached.
+[SafetyCritical.md](SafetyCritical) argues why safety-critical robotics firmware needs unit tests that exercise the whole application, not just individual functions in isolation. This page is about how that is actually done in this repository, end to end, without any hardware attached.
 
 ## Every peripheral is a trait, with two backends
 

@@ -33,6 +33,6 @@ In modern robotics, an AI provides a policy to command the actuators of a robot.
 
 ## The Most Scrappy Way to Talk To Your Limbs
 
-Main article: [ScrappyLimbs.md](ScrappyLimbs.md)
+Main article: [Physical Implementation of Communication Links](PhysicalLayer.md)
 
 Higher Ethernet speeds also lower the delays that packets experience during transmission. We detail a 100MBit/s Ethernet solution using automotive 100Base-T1 connections that allows for a daisy chain of motor and sensor boards without relying on cut-through Ethernet switches or other hardware-intense solutions like EtherCAT.

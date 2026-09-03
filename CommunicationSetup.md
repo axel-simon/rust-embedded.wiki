@@ -1,24 +1,18 @@
 # Communication Setup for Robotics
 
-* high control loop frequencies are required for a good dexterity
-* assume that the control loop for steering the robot's limbs runs at a frequency of 1kHz
-* realistically, the policy be evaluated at a lower frequency due to computational constraints
-* this can be addressed by making the policy output richer information, for example, instead of only outputting the desired position, output the desired position, velocity, and torque limits; the 1kHz control loop can turn this information into sequence of motor commands that reflect the intent of the policy
+High control loop frequencies are required for good dexterity: a robot can only react to a changing environment or a slipping grasp as fast as it re-evaluates its control loop. Assume the control loop steering the robot's limbs runs at 1kHz, i.e. a 1ms control period — a typical rate for joint-level motor control. Realistically, though, the policy itself can only be evaluated at a lower frequency, since the model behind it is too computationally expensive to run at 1kHz. This gap can be bridged by having the policy output richer information than a single setpoint — position, velocity, and torque limits, say — so the 1kHz control loop can interpolate that intent into a full sequence of motor commands between policy evaluations.
 
 Assume the following robot hardware:
 
 ![Robot Hardware Setup](images/Robot%20Host%20and%20Embedded.drawio.svg)
 
-* the 1kHz control loop will run on the "aggregate controller" node that may be the safety island of a bigger SoC (i.e. a high-integrity MCU that knows how to bring the robot to a safe state in case of a fault).
-* the task of the aggregate controller is to gather the current state (say, $S_0$) and to compute a new command $C_1$ as the result of evaluating the current policy intent against $S_0$, i.e. $C_1 = f(S_0)$ where $f$ encodes the current policy
+The 1kHz control loop runs on this "aggregate controller" node, which may double as the safety island of a larger SoC — a high-integrity MCU capable of bringing the robot to a safe state on a fault, independent of the main application processor. Its job each cycle is to gather the current state $S_0$ and compute the next command $C_1 = f(S_0)$, where $f$ is the aggregate controller's own step function: it advances the most recently received policy intent by one increment.
 
 The timing of this computation can be depicted as follows:
 
 ![Ideal Control Loop](images/Control%20Period%20Ideal.drawio.svg)
 
-* let $d_f$ be the time it takes to compute $f$; ideally $d_f$ is close to zero
-* the state $S_i$ is an aggregation of all motor states, i.e. $S_i = \langle S_i^{A0}, \ldots, S_i^{C2} \rangle$.
-* the diagram idealizes that the whole state is sent to the aggregated controller instantaneously; similarly, applying the command $C_{i+1}$ is instantaneous
+Let $d_f$ denote the time it takes to compute $f$ — ideally close to zero, and in practice cheap, since $f$ only advances the current policy intent by one increment rather than re-running the policy itself. The state $S_i$ is the aggregation of every motor's own state, i.e. $S_i = \langle S_i^{A0}, \ldots, S_i^{C2} \rangle$ for a robot with motor boards A0 through C2. The diagram idealizes communication away: the whole state $S_i$ reaches the aggregate controller instantaneously, and applying the resulting command $C_{i+1}$ back at the motors is likewise instantaneous.
 
 ## Control Loop with Communication Delays
 
@@ -26,25 +20,19 @@ The delay introduced through communication can be depicted as follows:
 
 ![Control Loop with Comms Delay](images/Control%20Period%20With%20Comms.drawio.svg)
 
-* the diagram shows the three motor controllers A0, A1, and A2; they send their state and receive their commands in sequence as they share the same communication channel
-* the arrows depicting the transfer of the message $S_i^{A0}$ is slanted to indicate that the time that the motor board start to serialize the message is not the same as the time the aggregate controller has received the message as transferring the message requires time
-* there is point in time $t_i^S$ where all motor controllers sample their state and a time $t_{i+1}^C$ where all motor controllers apply the command they received, resulting in a delay $d_S$ between sampling the state and processing the state and a delay $d_C$ between the new command being available and it being applied at the motor controller boards
-* considering more limbs would not increase $d_S$ or $d_C$ as communication with other motor boards would happen in parallel
+The diagram shows three motor controllers, A0, A1, and A2, sending their state and receiving their commands one after another, since all three share the same communication channel. The arrows depicting the transfer of message $S_i^{A0}$ are slanted to show that serialization and reception don't happen at the same instant: transmitting a message over the wire itself takes time. There is a point in time $t_i^S$ at which all motor controllers sample their state, and a later point $t_{i+1}^C$ at which they all apply the command they've received; this introduces a delay $d_S$ between sampling the state and the aggregate controller finishing its processing of it, and a delay $d_C$ between a new command becoming available and it being applied at the motor boards. Adding more limbs would not by itself increase $d_S$ or $d_C$, since each limb's motor boards communicate on their own channel aggregate controller can serve all limbs in parallel.
 
 ### Trading Smaller Delays for Shutter Effect
 
-* an alternative to defining times $t_i^S$ and $t_{i+1}^C$ would be to let each motor controller sample before sending its status and apply the command as soon as it is received; this would decrease $d_S + d_C$ but at the cost of introducing a shutter-effect in that the controller would not observe the world at a single point in time but as a series of snapshots over time; if $d_m$ is the transmit time of each message, then $n$ nodes require that $d_S+d_C \geq 2 n d_m$ when sampling at fixed $t_i^S$ and $t_{i+1}^C$, when allowing a shutter effect,  $d_S+d_C \geq (n+1) d_m$ is the lower bound; for large $n$, the improved lower bound might be worth the tradeoff; in this discussion, this optimization would be distracting, so we don't consider a solution with shutter effect any further
+An alternative to fixing $t_i^S$ and $t_{i+1}^C$ for every node is to let each motor controller sample its own state right before sending it, and apply each command as soon as it arrives. This shrinks $d_S + d_C$, but introduces a shutter effect: the aggregate controller no longer observes the whole robot at one instant, but as a series of slightly staggered snapshots. If $d_m$ is the transmit time of a single message and there are $n$ nodes, fixed sampling times require $d_S + d_C \geq 2n\,d_m$, whereas allowing the shutter effect lowers that bound to $d_S + d_C \geq (n+1)\,d_m$ — worth considering for large $n$, but a distraction from the rest of this discussion, so we won't pursue it further here.
 
 ### Effect of Delays to Control Loop
 
-The cummulative delays due to communications and computation may take up a considerable amount of the full control period $p$:
+The cumulative delays due to communications and computation may take up a considerable amount of the full control period $p$:
 
 ![Full Control Period](images/Full%20Control%20Period%20With%20Shared%20Comms.drawio.svg)
 
-* talk that the control loop's bandwidth is limited by the control period $p$ and the age of the sensor data $d_s + d_f + d_c$; there is no benefit of chosing $p$ to be smaller than the sensor delay
-* say how $d_s + d_f + d_c$ approaching $p$ reduces the ability to have a control loop with high gains (justify this in math or with a reference to some online article)
-* keeping the communication overhead $d_s$ and $d_c$ low requires much higher data rates than the amount of data in the status and control messages themselves
-* the remaining bandwidth can be used to offload low-priority data: in the period labelled with "motor traffic", one of the motor controller board can upload other, low-priority data; in each period a different motor controller could be chosen in a round-robin fashen; in the period labelled "host traffic", the host or aggregate controller can send data to the motor controller boards
+The control loop's achievable bandwidth is capped by two things: the control period $p$ itself, and the age of the sensor data the controller acts on, $d_s + d_f + d_c$. Shrinking $p$ below that total delay buys nothing, since the controller would just be recomputing a command against state that's already stale by more than one period. As $d_s + d_f + d_c$ approaches $p$, the delay eats into the phase margin available for feedback: a controller reacting to increasingly stale state has to run at lower gains to stay stable, since aggressive corrections based on outdated information tend to overshoot rather than damp out the error they're correcting for, so high-gain, high-dexterity control needs the total delay held well below the control period, not merely below it. Keeping $d_s$ and $d_c$ low in absolute terms requires a communication link with much higher bandwidth than the status and control messages alone would need, since most of that headroom goes toward finishing the transfer quickly rather than toward carrying more data. That spare bandwidth doesn't have to sit idle, though: during the "motor traffic" window, one motor board — chosen round-robin, a different one each period — can piggyback other low-priority data onto its slot, and during the "host traffic" window, the aggregate controller can likewise push low-priority data down to the motor boards.
 
 ## Bidirectional Communication for Each Limb
 
@@ -56,13 +44,19 @@ An alternative connection between aggregate controller and the motor boards is a
 
 The duration labelled "motor traffic" and "host traffic" can now be extended so that they end when a transmission in the same direction (status messages or control message) is about to start again. The interesting observation here is that a UART protocol is possible that is suitable for a shared medium or bi-directional medium by changing the "motor traffic" and "host traffic" durations. Note that nothing changes around sending status and control messages: a bi-directional bus does not help to speed these operations up.
 
-Connecting motor board using Ethernet is similar to the bidirectional communications discussed in this section. Please see [ScrappyLimbs.md](ScrappyLimbs.md) for more details.
+Connecting motor board using Ethernet is similar to the bidirectional communications discussed in this section. Please see [PhysicalLayer.md](PhysicalLayer.md) for more details.
 
 ## EtherCAT: The Elephant in the Room
 
-EtherCAT is an industry standard protocol for motor control. An Ethernet frame containing the control word is sent to a node on the bus. The EtherCAT device reads the commands and places the status work into the frame. The frame is sent onwwards, thereby incurring very little delay in message processing. From a controls perspective, the status that is placed into the frame is the most recent one available before the control word is sent. This effectively means that $d_s$ is increased so that the sample time $t_{i+1}^S$ lies before the control word applied at $t_{i+1}^C$:
+EtherCAT is an industry standard protocol for motor control. An Ethernet frame containing the control word is sent to a node on the bus. While the frame passes through an EtherCAT device, a portion of the frame is extracted and interpreted as the commands and the same frame portion is replaced by the status word. From a controls perspective, the status that is placed into the frame is the most recent one available before the control word is sent. This effectively means that $d_s$ is increased so that the sample time $t_{i+1}^S$ lies before the control word applied at $t_{i+1}^C$:
 
 ![EtherCAT](images/Full%20Control%20Period%20With%20EtherCAT.drawio.svg)
 
-* the bandwidth of a control loop built around a single EtherCAT message limited by $d_s + d_f + d_c$ since $d_s + d_f + d_c > p$; more than one EtherCAT message would have to be sent per period to achieve a bandwidth better than $1/p$
-* an Ethernet-based infrastructure at the same Ethernet speed can deliver a better control bandwidth using individual messages
+A control loop built around a single EtherCAT message per period has its bandwidth limited by $d_s + d_f + d_c$ rather than $p$, since $d_s + d_f + d_c > p$ for EtherCAT's single-frame round trip; reaching a bandwidth better than $1/p$ would require sending more than one EtherCAT message per period. A plain Ethernet-based infrastructure at the same link speed can therefore deliver better control bandwidth than EtherCAT, simply by sending each motor board its own individual message instead of daisy-chaining one shared frame.
+
+
+At 100Mbit/s:
+
+Ethernet cut-through switch:
+Ethernet frame routing decision in an 802.1q switch is 24 bytes (preamble:7 , start frame delimiter: 1, MAC dest:6, MAC source:6, VLAN: 4: Ethertype: 2) (1.92µs).
+Ethernet frame routing decision with VLANs disabled is 14 bytes (1.12µs)

@@ -111,9 +111,9 @@ By using two twisted pair cables, more low-priority data can be sent but the lat
 ![RS-422](images/RS-422.drawio.svg)
 
 Splitting the single RS-485 pair into two dedicated pairs — one downstream, one upstream — removes the need to time-share one pair between both directions.
-The timing for the high-priority messages does not change, but the low-priority traffic sent by the aggregate controller does not have to stop when the first motor board starts sending its status; symmetrically, a motor board does not have to stop its low-priority traffic when the aggregate controller starts sending the next control message. In other words, the amount of low priority traffic is increased from 900 bytes/period for a single pair to two times 900 bytes/period with two pairs.
+The timing for the high-priority messages does not change, but the low-priority traffic sent by the aggregate controller does not have to stop when the first motor board starts sending its status; symmetrically, a motor board does not have to stop its low-priority traffic when the aggregate controller starts sending the next control message. In other words, the amount of low priority traffic is increased from 900 bytes/period for a single pair to twice as much for two pairs.
 
-One downside is that motor boards cannot easily count the number of BREAKs emitted by other motor controller. The status messages from motor controllers must be sent based on time or the hardware has to be enhanced to detect BREAKs on the bus going to the aggregate controller.
+One downside is that motor boards cannot easily count the number of BREAKs emitted by other motor controllers, as they can only send on that bus. Thus, the status messages from motor controllers must be sent based on time or the hardware has to be enhanced to detect BREAKs on the bus going to the aggregate controller.
 
 ## Ethernet Physical Medium
 

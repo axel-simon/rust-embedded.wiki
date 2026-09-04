@@ -1,5 +1,7 @@
 # Unit Testing at the Firmware Level
 
+**Note: this seciton is half-baked. It should eventually provide an argument as to why an abstract peripherals API is preferable over creating a fake for e.g. the `embedded-stm32` crate.**
+
 [SafetyCritical.md](SafetyCritical) argues why safety-critical robotics firmware needs unit tests that exercise the whole application, not just individual functions in isolation. This page is about how that is actually done in this repository, end to end, without any hardware attached.
 
 ## Every peripheral is a trait, with two backends

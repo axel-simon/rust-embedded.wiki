@@ -6,7 +6,7 @@ Assume the following robot hardware:
 
 ![Robot Hardware Setup](images/Robot%20Host%20and%20Embedded.drawio.svg)
 
-This page details how the connection between the "aggregate controller" and the motor boards of one robot limb can be implemented. For the sake of argument, we assume that the control message and the status message require 16 bytes of payload. These messages form the high-priority traffic. Assume that the control loop of the aggregate controller runs at 1kHz. As such, we compute the remaining bandwidth when sending one control and one status message per 1ms control period, which provides the maximum data rate for sensors and low-priority traffic. For UART transports, we assume an overhead for high-priority traffic of 4 bytes per message (e.g. length, ID, 2-byte CRC).
+This page details how the connection between the "aggregate controller" and the motor boards of one robot limb can be implemented. For the sake of argument, we assume that the control message and the status message require 16 bytes of payload. These messages form the high-priority traffic. Assume that the control loop of the aggregate controller runs at 1kHz or higher. In order to keep the control bandwidth high, we consider the latency of sending one control and one status message per 1ms control period. For UART transports, we assume an overhead for high-priority traffic of 4 bytes per message (e.g. length, ID, 2-byte CRC).
 
 ## Using RS-485 to Control Motors
 
@@ -119,16 +119,24 @@ One downside is that motor boards cannot easily count the number of BREAKs emitt
 
 For motor control, 100MBit/s ("Fast Ethernet") is sufficient for throughput, but 1GBit/s ("Gigabit Ethernet") is of interest to reduce latency rather than to add bandwidth. Fast Ethernet can be carried over 100Base-T, the standard every off-the-shelf computer supports, which needs two twisted pairs (4 wires), or over 100Base-T1, an automotive standard that packs both directions onto a single twisted pair (2 wires). Gigabit Ethernet can likewise be carried over 1000Base-T, which needs four twisted pairs (8 wires) and is unattractive to route through the flexible, tight space of a robot limb, or over 1000Base-T1, which needs only a single twisted pair. All of these physical layers can deliver a small amount of power alongside the data — enough to supply the digital logic of a motor controller board — which is useful because it means the high-power motor supply can stay on a separate cable whose power can be cut as a safety mechanism without also losing the ability to talk to the board.
 
-At the board level, PHYs connect to MCUs, Ethernet switches, or EtherCAT controllers through a media-independent interface. The main variants trade data width and clocking for pin count: MII carries 4 bits per direction over separate transmit/receive clocks (TXD[3:0], TX_EN, TX_CLK, RXD[3:0], RX_DV, RX_CLK — 12 wires); RMII halves the data width to 2 bits per direction and shares a single reference clock (TXD[1:0], TX_EN, RXD[1:0], CRS_DV, REF_CLK — 7 wires); RGMII keeps MII's 4-bit width but doubles the data rate per pin by clocking on both clock edges, folding the enable/error signals into combined TX_CTL/RX_CTL lines (TXD[3:0], TX_CTL, TXC, RXD[3:0], RX_CTL, RXC — 12 wires); and SGMII abandons a parallel bus altogether for a serialized differential link (TX+/TX-, RX+/RX-, plus an optional shared reference clock — 4 wires), the natural choice once gigabit speeds make a wide parallel bus impractical to route. Reverse MII (rev-MII) is the same 12-wire pinout as MII with the PHY's TXD/RXD roles swapped, which is how two PHYs can be wired directly to each other — one in each mode — without a MAC or switch chip translating between them; the switchless design later in this document relies on exactly that.
+At the board level, PHYs connect to MCUs, Ethernet switches, or EtherCAT controllers through a media-independent interface. The main variants trade data width and clocking for pin count:
 
-The latency a PHY adds is largely a function of how much work it has to do to encode and decode the signal on the wire: 100Base-T uses a comparatively simple line code and so incurs a smaller delay than 100Base-T1, whose single-pair, full-duplex operation needs more involved encoding and echo cancellation. Part of the remaining, variable delay comes from clocking: each PHY runs off its own local oscillator, and most Ethernet PHYs allow that oscillator to drift by up to 100ppm from nominal. If a transmitting PHY's clock is 100ppm fast and the receiving PHY's clock is 100ppm slow (or vice versa), a jumbo frame of 16KiB can take up to 256ns longer or shorter to arrive than nominal — and the PHY has to budget for that worst case to guarantee the the remainding frame can be fully received before the forwarding pipeline needs to output the end of the frame.
+- **MII** — 12 wires (TXD[3:0], TX_EN, TX_CLK, RXD[3:0], RX_DV, RX_CLK); PHY provides separate transmit and receive clocks
+- **RMII** — 7 wires (TXD[1:0], TX_EN, RXD[1:0], CRS_DV, REF_CLK); one shared external reference clock for both directions
+- **RGMII** — 12 wires (TXD[3:0], TX_CTL, TXC, RXD[3:0], RX_CTL, RXC); PHY-provided clocks, doubling the data rate per pin by clocking on both edges
+- **SGMII** — 4 wires (TX+/TX-, RX+/RX-), plus an optional shared reference clock; clock recovered from the serialized link itself
+- **rev-MII** — same 12-wire pinout as MII with TXD/RXD swapped; PHY receives both clocks as input instead of generating them
 
-Concrete numbers bear this out — maximum latency per interface, taken from the datasheets of one representative PHY per medium: 100-BaseT1 from NXP's TJA1103, 100-BaseT from Analog Devices' ADIN1200, and 1G-BaseT1 from TI's DP83TG720S-Q1 (RS-FEC bypass mode):
+SGMII is the natural choice once gigabit speeds make a wide parallel bus impractical to route. Reverse MII (rev-MII) is how two PHYs can be wired directly to each other — one in each mode — without a MAC or switch chip translating between them; the switchless design later in this document relies on exactly that.
+
+The latency a PHY adds is largely a function of how much work it has to do to encode and decode the signal on the wire: 100Base-T uses a comparatively simple line code and so incurs a smaller delay than 100Base-T1, whose single-pair, full-duplex operation needs more involved encoding and echo cancellation. Part of the remaining, variable delay comes from clocking: each PHY runs off its own local oscillator, and most Ethernet PHYs allow that oscillator to drift by up to 100ppm from the nominal (global) rate of time. If a transmitting PHY's clock is 100ppm fast and the receiving PHY's clock is 100ppm slow (or vice versa), a jumbo frame of 16KiB can take up to 256ns longer or shorter to arrive than nominal — and the PHY has to budget for that worst case to guarantee the the remainding frame can be fully received before the forwarding pipeline needs to output the end of the frame.
+
+Concrete numbers bear this out — maximum latency per interface, taken from the datasheets of one representative PHY per medium: 100Base-T1 from NXP's TJA1103, 100Base-T from Analog Devices' ADIN1200, and 1000Base-T1 from TI's DP83TG720S-Q1 (RS-FEC bypass mode):
 
 <table>
 <thead>
 <tr><th rowspan="2">Interface</th><th colspan="3">Transmit latency (max)</th><th colspan="3">Receive latency (max)</th></tr>
-<tr><th>100-BaseT1</th><th>100-BaseT</th><th>1G-BaseT1</th><th>100-BaseT1</th><th>100-BaseT</th><th>1G-BaseT1</th></tr>
+<tr><th>100Base-T1</th><th>100Base-T</th><th>1000Base-T1</th><th>100Base-T1</th><th>100Base-T</th><th>1000Base-T1</th></tr>
 </thead>
 <tbody>
 <tr><td>MII</td><td>207 ns</td><td>52 ns</td><td>—</td><td>808 ns</td><td>248 ns</td><td>—</td></tr>
@@ -139,21 +147,21 @@ Concrete numbers bear this out — maximum latency per interface, taken from the
 </tbody>
 </table>
 
-**On the MII row:** in MII, the PHY itself hands the MAC both TX_CLK and RX_CLK — its own transmit clock and its own recovered receive clock — so the MAC operates directly in the PHY's native clock domain, and the interface needs no elastic buffer to re-time data across a clock-domain boundary. RMII, RGMII, and SGMII all give up that property for fewer pins: RMII drives both directions off one shared external reference clock instead of the PHY's own recovered line clock, and SGMII recovers its clock from a fully serialized embedded-clock link — so each needs a small re-timing buffer between the PHY's native clock domain and whatever clock the interface actually runs on, which is part of where their extra latency in the table comes from. That buffering isn't avoided system-wide, though: a switch or EtherCAT controller relaying a frame between two separately-clocked MII ports still has to re-time it crossing from one port's clock domain into the other's, so the latency reappears there instead of at the PHY.
+**On the MII row:** MII is the one interface above where the PHY hands the MAC its own clocks directly, so the MAC runs in the PHY's native clock domain and needs no elastic buffer to re-time data across a clock-domain boundary. RMII, RGMII, and SGMII all trade that property away for fewer pins (see the wire lists above), each needing a small re-timing buffer between the PHY's native clock domain and the interface's own clock — part of where their extra latency in the table comes from. That buffering isn't avoided system-wide, though: a switch or EtherCAT controller relaying a frame between two MII ports still has to re-time it crossing from one port's clock domain into the other's, so the latency reappears there instead of at the PHY.
 
-**On RS-FEC bypass:** the DP83TG720S-Q1 figures above are bypass-mode only; running its Reed-Solomon FEC — the default, and generally needed to hit 1000Base-T1's bit-error-rate target over an automotive-grade cable — pushes receive latency up to 8–9µs instead, an order of magnitude worse. Skipping FEC for the lower latency shown here shifts that error-rate burden onto the physical channel itself, so a shielded twisted pair, not unshielded, should be considered to keep the link's raw error rate low enough to run safely without it.
+**On RS-FEC bypass:** the DP83TG720S-Q1 figures above are bypass-mode only, meaning that its Reed-Solomon Forward Error Correction (FEC) is skipped. The FEC is generally needed to hit 1000Base-T1's bit-error-rate target over an automotive-grade cable but pushes the receive latency up to 8–9µs. Skipping FEC for the lower latency, as done here, shifts that error-rate burden onto the physical channel itself, so a shielded twisted pair, not unshielded, should be considered to keep the link's raw error rate low enough to run safely without it.
 
-**On RMII:** the table lists RMII's TX/RX delay as a maximum, not a fixed number, and for good reason: unlike MII, where the PHY hands the MAC its own TX and RX clocks, RMII drives both directions off one shared external reference clock that runs independently of the PHY's internally recovered line clock. The elastic buffer bridging these two clock domains on ingress and egress of the PHY, leading to larger delays. Each clock domain bridge also adds some non-determinism as the phase between the two clocks is chosen anew with avery new frame and may incur a jitter of at least one clock cycle. Although RMII significantly reduces the wire count over MII, it is generally not recommended to be used for latency cricitcal applications.
+**On RMII:** RMII drives both directions off one shared external reference clock that runs independently of the PHY's internally recovered line clock. PHY-internal elastic buffers bridge these two clock domains on ingress and egress of the PHY, leading to larger delays. Each clock domain bridge also adds some non-determinism as the phase between the two clocks is chosen anew with avery new frame and may incur a jitter of at least one clock cycle. Although RMII significantly reduces the wire count over MII, it is generally not recommended to be used for latency cricitcal applications due to the increased non-determinism.
 
 ## EtherCAT at 100MBit/s with MII
 
-EtherCAT is an industry standard for motor control (see [Beckhoff's EtherCAT overview](https://www.beckhoff.com/en-us/products/i-o/ethercat/) for a description and the spec itself); it defines high- and low-priority messages, similar to the nomenclature used throughout this document. An EtherCAT controller has at least two ports in addition to its MCU interface, wired so that all nodes in a system form a loop. The image below shows an EtherCAT controller connected to its MCU via SPI: the path from the aggregate controller is examined and updated by the MCU port, while the path from the downstream motor controller is routed unmodified back toward the aggregate controller.
+EtherCAT is an industry standard for motor control (see [Beckhoff's EtherCAT overview](https://www.beckhoff.com/en-us/products/i-o/ethercat/) for a description and the spec itself); it defines high- and low-priority messages, similar to the nomenclature defined in the section on [communication](CommunicationSetup). An EtherCAT controller has at least two ports in addition to its MCU interface, wired so that all nodes in a system form a loop. The image below shows an EtherCAT controller connected to its MCU via SPI: any frame on the path from the aggregate controller is examined and updated as specified by the MCU, while the path from the downstream motor controller is routed unmodified back toward the aggregate controller.
 
 ![EtherCAT](images/EtherCAT%20with%20PHYs.drawio.svg)
 
-The leaf node in a limb routes the traffic egressing from its MCU directly back to the aggregate controller to close the loop. In normal operation, the aggregate controller sends a single Ethernet frame carrying the command messages for every motor board; each EtherCAT controller along the loop extracts the bytes matching its own command message and writes the status message its MCU most recently set via SPI into that same position before passing the frame on. The frame's pass-through the MCU processing pipeline itself costs only a few bit times — negligible — but when using two MII PHYs, the both PHYs will provide their own RX and TX clock which may be different. As such, an EtherCAT controller has an elastic buffer that delays an Ethernet frame by 235 to 305ns in order to allow for re-timing the egressing bits to the PHY. Orthogonally, when an external EtherCAT controller is used, transferring the status and control messages over SPI adds a delay relative to when the state was actually sampled, or when the command is actually applied.
+The leaf node in a limb routes the traffic egressing from its MCU directly back to the aggregate controller to close the loop. In normal operation, the aggregate controller sends a single Ethernet frame carrying the command messages for every motor board; each EtherCAT controller along the loop extracts the bytes matching its own command message and writes the status message its MCU most recently set via SPI into that same position before passing the frame on. The frame's pass-through the MCU processing pipeline itself costs only a few bit times — negligible — but when using two MII PHYs, both PHYs will provide their own RX and TX clock which may be different. As such, an EtherCAT controller has an elastic buffer that delays an Ethernet frame by 235 to 305ns in order to allow for re-timing the egressing bits to the PHY. Orthogonally, when an external EtherCAT controller is used, transferring the status and control messages over SPI adds a delay relative to when the state was actually sampled, or when the command is actually applied.
 
-In order to determine the delay incurred in a 3 node EtherCAT network using 100Base-T1, we assume that the control message and the status message both occupy 20 bytes. By transferring the 3*20 bytes as an L2 frame, the overhead (in bytes) of the Ethernet frame are as follows: preamble (7), start-of-frame byte (1), destination MAC (6), source MAC (6), Ether type (2), payload (60), CRC (4), inter-frame-gap (12): 98 bytes (7.84µs at 100MBit/s).
+In order to determine the delay incurred in a 3 node EtherCAT network using 100Base-T1, we assume that the control message and the status message both occupy 20 bytes. By transferring the 3*20 bytes as an L2 frame, the size (in bytes) of the Ethernet frame are as follows: preamble (7), start-of-frame byte (1), destination MAC (6), source MAC (6), Ether type (2), payload (60), CRC (4), inter-frame-gap (12): 98 bytes (7.84µs at 100MBit/s).
 
 EtherCAT can send out the control message and gather the status messages by transferring a single Ethernet frame. The diagram below therefore shows both, the control message being prepared by the aggregate controller (AG) at time t=0 and the aggregate controller receiving the collected status message `S` from all motor controllers at time t=21.5µs. We will detail the timing first for the control message, then for the status message. In both cases, we ignore the latency that the SPI transactions require on the motor board side to communicate with the EtherCAT controller. For a 20MHz SPI clock and an assumed 24 bytes for setting/getting the status/control message, an additional 9.6µs are needed.
 
@@ -235,11 +243,11 @@ gantt
     S                 :milestone, sAG, after gAGr, 0s
 ```
 
-Once the control message `C` is constructed, we assume a processing delay of 3µs is required before the Ethernet frame egresses. The frame passed through the TX path of the AG's PHY. Motor board A0's PHY RX path delays the frame before it enters the EtherCAT controller. The EtherCAT controller extracts the command message for A0 from the frame (which is located towards the end of the Ethernet frame). As soon as the command message has been received, the content are transferred to the MCU which takes 3µs of processing time `P`. The received control message is applied at `C` which happens at the same time across all three nodes. The Ethernet frame is delayed by re-timing the bits to match the PHY's TX clock. The same pattern repeats. When motor board A2 receives the frame, its control message, which resides at the front of the Ethernet frame, is processed by the MCU as soon as it is received. However, its validity is only checked when the CRC of the Ethernet frame has been inspected for which the whole Ethernet frame must have been processed. Thus, the end of the frame determines the time `C` at which the control message is applied in the motor controller boards.
+Once the control message `C` is sampled, we assume that a processing delay of 3µs is required to form and send the Ethernet frame over the wire. The frame passed through the TX path of the AG's PHY. Motor board A0's PHY RX path delays the frame before it enters the EtherCAT controller. The EtherCAT controller extracts the command message for A0 from the frame (which is located towards the end of the Ethernet frame). As soon as the command message has been received, the content are transferred to the MCU which we assume to take 3µs of processing time `P`. The received control message is applied at `C` which happens at the same time across all three nodes. The Ethernet frame is delayed by re-timing the bits (`R`) to match the PHY's TX clock. The same pattern repeats. When motor board A2 receives the frame, its control message, which resides at the front of the Ethernet frame, is processed by the MCU as soon as it is received. However, its validity is only checked when the CRC of the Ethernet frame has been inspected for which the whole Ethernet frame must have been processed. Thus, the end of the frame determines the time `C` at which the control message is applied in the motor controller boards.
 
-The status is sampled at time `S`. This point is chosen so that enough processing time `P` is available to create a sample message before it is copied into the Ethernet frame that is flowing through the EtherCAT controller. Once the frame arrives at motor board A2, it is looped back and travels through all PHYs back to the aggregate controller, subject to re-timing and the TX and RX PHY delays.
+The status is sampled at time `S`. This point in time is chosen so that enough processing time `P` is available to create a sample message before it is copied into the Ethernet frame that is flowing through the EtherCAT controller. Once the frame arrives at motor board A2, it is looped back and travels through all PHYs back to the aggregate controller, subject to re-timing and the TX and RX PHY delays.
 
-## 100-BaseT1 Ethernet with MII to connect PHYs and MCU
+## 100Base-T1 Ethernet with MII to connect PHYs and MCU
 
 Connecting a chain of motor controller boards to the aggregate controller over standard Ethernet requires each board to have its own Ethernet switch, since a switch has to determine where to forward each incoming frame. The hardware setup below uses an Ethernet switch with the MCU connected via MII:
 
@@ -247,7 +255,7 @@ Connecting a chain of motor controller boards to the aggregate controller over s
 
 The MII interface is drawn out for comlpeteness (the receive error signal `RX_ER` is optional as are a few other omitted signals, so the minimum is 12 wires). The amount of wires required is a big disadvantage of MII --- it can become a challenge when cramming hardware onto very small motor boards.
 
-How much latency that switch adds depends on whether it stores and forwards each frame or cuts through it. A store-and-forward switch waits for the whole frame — and its trailing CRC — before forwarding it, so its latency scales with frame length. A cut-through switch instead only needs to inspect the preamble, the start-of-frame byte, and the destination MAC address (or, with VLANs enabled, it additionally needs to wait for the destination MAC, EtherType, and VLAN tag) before it can make a forwarding decision, which bounds its latency to a small, largely frame-length-independent minimum.
+How much latency that switch adds depends on whether it stores and forwards each frame or cuts through it. A store-and-forward switch waits for the whole frame — and its trailing CRC — before forwarding it, so its latency scales with frame length. A cut-through switch instead only needs to inspect the preamble, the start-of-frame byte, and the destination MAC address (or, with VLANs enabled, it additionally needs to wait for the destination MAC, EtherType, and VLAN tag) before it can make a forwarding decision, which bounds its latency to a small, largely frame-length-independent value.
 
 In contrast to EtherCAT, the MCU must receive the full Ethernet frame before it can act on it. Furthermore, the Ethernet frame must be routed through the switch, which we assume to be a cut-through switch. Also, we can consider sending the control message independently from getting the status message. Thus, we first consider the aggregate controller preparing a control message at time 0, denoted by `C`. After a processing time `P`, the corresponding Ethernet frame is sent to the switch. The second row shows the "cut-through" delay which is the time it takes the switch to receive the prefix that includes the destination MAC address. The frame is then sent out to the PHY which requires a re-timing step `R`. The "TX" label again denotes the encoding delay inside the PHY.
 
@@ -309,7 +317,7 @@ gantt
     C                 :milestone, cA2, after gA2mcu, 0s
 ```
 
-On motor control board A0, the PHY decoding delays the frame by time `RX` before the Ethernet frame arrives inside the switch (3rd bar). After the cut-through delay, the frame egresses on two ports: the MCU port and the port towards the next motor controler. Once the MCU has received the full frame, it is able to apply the command `C`. However, in order to apply the command on all motor controllers simultaneously, each motor board waits to the time that the last motor controller A2 has received its Ethernet frame.
+On motor control board A0, the PHY decoding delays the frame by time `RX` before the Ethernet frame arrives inside the switch (3rd bar). After the cut-through delay, the frame egresses on two ports: the MCU port and the port towards the next motor controler. Once the MCU has received the full frame, it is able to apply the command `C`. However, in order to apply the command on all motor controllers simultaneously, each motor board waits for the time that the last motor controller A2 has received its Ethernet frame.
 
 We now consider transmitting the status message from the motor controllers to the aggregate controller. At time t=0, all motor boards snapshot the status `S` and prepare an Ethernet frame with it. Note that this Ethernet frame is shorter (58 bytes instead of 98) as each only contains one 20 byte status message. Once the Ethernet frames start egressing, the switch on each board determines after the cut-through time that the frame must be sent upstream. Each switch starts egressing the frame received from the MCU while storing frames received from the other motor boards internally. The aggregate controller (AG) will process all three frames during `P` and update the local status `S`.
 
@@ -370,13 +378,13 @@ gantt
     S                 :milestone, sAG, after gAG, 0s
 ```
 
-## 1G-BaseT1 Ethernet with RGMII to connect PHYs and 100MBit/s MII connection to MCU
+## 1000Base-T1 Ethernet with RGMII to connect PHYs and 100MBit/s MII connection to MCU
 
-Using Ethernet switches rather than EtherCAT has the disadvantage that a larger number of frames need to be transmitted to report the status: each frame carries a lot of overhead and the transfer of the frames towards the aggregate controller is the bottleneck. Gigabit Ethernet can reduce this latency. Since few MCUs slated for motor control feature Gigabit Ethernet, we consider the case that these MCU are still connected via 100MBit/s MII. However, the aggregate controller needs to be connected via 1GBit/s Ethernet to make use of the increased bandwidth.
+Using Ethernet switches rather than EtherCAT has the disadvantage that a larger number of frames need to be transmitted to report the status: each frame carries a lot of overhead and the transfer of the frames towards the aggregate controller is the bottleneck. Gigabit Ethernet can reduce this latency. Since few MCUs slated for motor control feature Gigabit Ethernet, we consider the case that these MCUs are still connected via 100MBit/s MII. However, the aggregate controller needs to be connected via 1GBit/s Ethernet to make use of the increased bandwidth.
 
 Switches that translate an ingressing 100MBit/s frame to a 1GBit/s port cannot use the cut-through technique (or, if they do, it would save very little). The following diagrams therefore assume that the switch uses the store-and-forward technique.
 
-For the control message, the aggregate controller pushes its Ethernet frame straight onto the 1G-BaseT1 backbone. Each motor board's switch must receive the whole frame — at the backbone's bit rate, so only 784ns for the 98-byte frame instead of 7.84µs — before it can forward it, both onward to the next switch on the backbone and down to its own MCU over the local 100MBit/s MII port. Only the local MCU port pays the full 7.84µs frame time, since that leg never left 100MBit/s.
+For the control message, the aggregate controller pushes its Ethernet frame straight onto the 1000Base-T1 backbone. Each motor board's switch must receive the whole frame — at the backbone's bit rate, so only 784ns for the 98-byte frame instead of 7.84µs — before it can forward it, both onward to the next switch on the backbone and down to its own MCU over the local 100MBit/s MII port. Only the local MCU port pays the full 7.84µs frame time, since that leg runs at 100MBit/s.
 
 ```mermaid
 %%{init: {
@@ -390,7 +398,7 @@ For the control message, the aggregate controller pushes its Ethernet frame stra
         'sectionBkgColor2': '#ffe8cf',
         'altSectionBkgColor': '#e6f7e0'}}}%%
 gantt
-    title Control Message Latency from Aggregate Controller to Motor Boards (1G-BaseT1 backbone)
+    title Control Message Latency from Aggregate Controller to Motor Boards (1000Base-T1 backbone)
     dateFormat X
     axisFormat %s
 
@@ -426,7 +434,7 @@ gantt
 
 As before, all three boards apply `C` together, at the time the last board — A2 — has received its frame over the local MCU link and finished processing it.
 
-For the status message, each board's own status frame first crosses its local 100MBit/s MCU link before its switch relays it onto the 1G-BaseT1 backbone. A board must finish sending its own frame upstream before it can relay a frame it forwards from further downstream; since every board's own frame is ready before any relayed frame arrives, each board's uplink always sends its own status first, then relays what it has received, in arrival order. Note that, for space reasons, the diagram below abbreviates the "A1 Ethernet frame" with "A1" when it travels at 1GBit/s.
+For the status message, each board's own status frame first crosses its local 100MBit/s MCU link before its switch relays it onto the 1000Base-T1 backbone. A board must finish sending its own frame upstream before it can relay a frame it received from further downstream; since every board's own frame is ready before other frames arrives, each board's uplink always sends its own status first, then relays what it has received, in arrival order. Note that, for space reasons, the diagram below abbreviates the "A1 Ethernet frame" with "A1" when it travels at 1GBit/s.
 
 ```mermaid
 %%{init: {
@@ -440,7 +448,7 @@ For the status message, each board's own status frame first crosses its local 10
         'sectionBkgColor2': '#ffe8cf',
         'altSectionBkgColor': '#e6f7e0'}}}%%
 gantt
-    title Status Message Reporting from A2/A1/A0 up to AG (1G-BaseT1 backbone)
+    title Status Message Reporting from A2/A1/A0 up to AG (1000Base-T1 backbone)
     dateFormat X
     axisFormat %s
 
@@ -485,7 +493,7 @@ gantt
 
 Tracing these diagrams end to end gives a command message latency of 20.0µs and a status message latency of 13.0µs.
 
-## Switchless Ethernet 100-BaseT1
+## Switchless Ethernet 100Base-T1
 
 While a solution using an Ethernet switch is the obvious choice for an Ethernet-based solution, most switches with integrated T1 PHYs have more than the 3 ports needed for a controller board. Using a switch with a higher port count or using external PHYs requires physical board space that is often hard to come by on a motor controller board. Until such switches are available, we consider a solution that is Ethernet based but in spirit more like an RS-422 connection.
 
@@ -542,7 +550,7 @@ gantt
     C                 :milestone, cA2, after gA2mcu, 0s
 ```
 
-The downside of this setup is obviously that access to the upstream transmit path has to be managed in a TDMA fashion, just like a RS-422 UART solution. In the following diagram, a motor boards $A_i$ waits for $4.64\mu s \cdot i$ time before sending its status message where $4.64/mu s$ is the length of the Ethernet frame. Separating consecutive Ethernet frame through a safety margin is implicitly provided by the PHY propagation delays TX and RX. The following diagram shows the minimum delay for propagate the statue messages up to the aggregate controller:
+The downside of this setup is obviously that access to the upstream transmit path has to be managed in a TDMA fashion, just like a RS-422 UART solution. In the following diagram, a motor boards $A_i$ waits for $4.64\mu s \cdot i$ time before sending its status message where $4.64/\mu s$ is the length of the Ethernet frame. Separating consecutive Ethernet frames through a safety margin is implicitly provided by the PHY propagation delays TX and RX. The following diagram shows the minimum delay for propagating the statue messages up to the aggregate controller:
 
 ```mermaid
 %%{init: {
@@ -604,7 +612,7 @@ gantt
     S                 :milestone, sAG, after gAG, 0s
 ```
 
-While the switchless version requires a TDMA scheme to avoid collisions, there are also hardware requirements that need to be met in order to merge the two transmitters onto one PHY. The timing of the TJA1103 in MII mode requires that the TXD[i], TX_EN, TX_ER are driven 10ns before the TX_CLK edge. For a nomnal clock period of 40ns (25MHz), this leaves 30ns to set up the correct levels. The TJA1103 maximum setup time for RXD[i], RX_DV, RX_ER is 25ns, leaving a 5ns for other delays. The TI and NXP 74LVC1G32, 74LVC2G32, and 74LVC32 devices delay their inputs by no more than 3.8ns (when operated in the industrial temperature range), leaving a little bit of margin for wire delay.
+While the switchless version requires a TDMA scheme to avoid collisions, there are also hardware requirements that need to be met in order to merge the two transmitters onto one PHY. The timing of the TJA1103 in MII mode requires that the TXD[i], TX_EN, TX_ER are driven 10ns before the TX_CLK edge. For a nominal clock period of 40ns (25MHz), this leaves 30ns to set up the correct levels. The TJA1103 maximum setup time for RXD[i], RX_DV, RX_ER is 25ns, leaving a 5ns for other delays. The TI and NXP 74LVC1G32, 74LVC2G32, and 74LVC32 devices delay their inputs by no more than 3.8ns (when operated in the industrial temperature range), leaving a little bit of margin for wire delay.
 
 # Summary of Various Physical Layers
 
@@ -619,17 +627,17 @@ For ease of presentation, the following table sticks to the fixed 3µs processin
 </thead>
 <tbody>
 <tr><td>UART (RS-485 / RS-422)</td><td>66.0 µs</td><td>78.0 µs</td><td>144.0 µs</td></tr>
-<tr><td>EtherCAT 100-BaseT1, w/o SPI</td><td>14.5 µs</td><td>21.5 µs</td><td>35.9 µs</td></tr>
-<tr><td>EtherCAT 100-BaseT1, with SPI</td><td>24.1 µs</td><td>31.1 µs</td><td>55.1 µs</td></tr>
-<tr><td>Ethernet 100-BaseT1 (switched)</td><td>24.8 µs</td><td>23.0 µs</td><td>47.8 µs</td></tr>
-<tr><td>Ethernet 1G-BaseT1 (switched) / 100MBit/s to MCU</td><td>20.0 µs</td><td>13.0 µs</td><td>33.0 µs</td></tr>
-<tr><td>Switchless Ethernet 100-BaseT1</td><td>17.2 µs</td><td>23.4 µs</td><td>40.6 µs</td></tr>
+<tr><td>EtherCAT 100Base-T1, w/o SPI</td><td>14.5 µs</td><td>21.5 µs</td><td>35.9 µs</td></tr>
+<tr><td>EtherCAT 100Base-T1, with SPI</td><td>24.1 µs</td><td>31.1 µs</td><td>55.1 µs</td></tr>
+<tr><td>Ethernet 100Base-T1 (switched)</td><td>24.8 µs</td><td>23.0 µs</td><td>47.8 µs</td></tr>
+<tr><td>Ethernet 1000Base-T1 (switched) / 100MBit/s to MCU</td><td>20.0 µs</td><td>13.0 µs</td><td>33.0 µs</td></tr>
+<tr><td>Switchless Ethernet 100Base-T1</td><td>17.2 µs</td><td>23.4 µs</td><td>40.6 µs</td></tr>
 </tbody>
 </table>
 
 It is obvious that the UART solution is the slowest of all. However, given that it runs at 1/10 of the data rate, the latency is surprisingly low.
 
-Before delving into the comparison of the Ethernet solutions, we generalize the delays above for $N \geq 3$ motor boards. To this end, the AI-generated script [code/latency_formulas.py](code/latency_formulas.py) translates the latencies from the diagrams into closed-form formula over $N$ from which the following diagram was generated:
+Before delving into the comparison of the Ethernet solutions, we generalize the delays shown above for $N \geq 3$ motor boards. To this end, the AI-generated script [code/latency_formulas.py](code/latency_formulas.py) was used to translate the latencies from the diagrams into closed-form formula over $N$ from which the following diagram was generated:
 
 ```mermaid
 %%{init: {'xyChart': {'width': 1000, 'height': 500}, 'themeVariables': {'xyChart': {'plotColorPalette': '#DD8452,#C44E52,#55A868,#8172B2,#937860'}}}}%%
@@ -639,21 +647,20 @@ xychart-beta
     y-axis "Latency (us)" 0 --> 165
     line "EtherCAT w/o SPI" [35.9, 43.1, 50.3, 57.4, 64.6, 71.8, 78.9, 86.1, 93.2, 100.4, 107.5, 114.7, 121.9]
     line "EtherCAT with SPI" [55.1, 62.3, 69.5, 76.6, 83.8, 91.0, 98.1, 105.3, 112.4, 119.6, 126.8, 133.9, 141.1]
-    line "Switched Ethernet 100-BaseT1" [47.8, 57.2, 66.5, 75.8, 85.1, 94.4, 103.8, 113.1, 122.4, 131.7, 141.0, 150.4, 159.7]
-    line "1G-BaseT1 backbone" [33.0, 37.7, 42.6, 47.9, 53.5, 59.4, 65.7, 72.3, 79.2, 86.4, 93.9, 101.7, 109.9]
-    line "Switchless Ethernet 100-BaseT1" [40.6, 49.2, 57.9, 66.5, 75.1, 83.8, 92.4, 101.0, 109.7, 118.3, 126.9, 135.6, 144.2]
+    line "Switched Ethernet 100Base-T1" [47.8, 57.2, 66.5, 75.8, 85.1, 94.4, 103.8, 113.1, 122.4, 131.7, 141.0, 150.4, 159.7]
+    line "1000Base-T1 backbone" [33.0, 37.7, 42.6, 47.9, 53.5, 59.4, 65.7, 72.3, 79.2, 86.4, 93.9, 101.7, 109.9]
+    line "Switchless Ethernet 100Base-T1" [40.6, 49.2, 57.9, 66.5, 75.1, 83.8, 92.4, 101.0, 109.7, 118.3, 126.9, 135.6, 144.2]
 ```
 
-All underlying formulas turn out linear in $N$ except one: the 1G-BaseT1 backbone's command message, which is quadratic. The reason is store-and-forward of control messages; every other design inspects only a fixed-size header before relaying. The 1G-backbone's *command* message is the one case where a switch must buffer the *entire*, $N$-dependent frame before relaying it — at *every* one of the $N$ hops — so a linearly-growing per-hop cost is paid a linearly-growing number of times, and the two multiply into $N^2$.
+All underlying formulas turn out linear in $N$ except one: the 1000Base-T1 backbone's command message, which is quadratic. The reason is store-and-forward of control messages; every other design inspects only a fixed-size header before relaying. The 1000Base-T1 backbone's *command* message is the one case where a switch must buffer the *entire*, $N$-dependent frame before relaying it — at *every* one of the $N$ hops — so a linearly-growing per-hop cost is paid a linearly-growing number of times, and the two multiply into $N^2$.
 
 Within the 100MBit/s Ethernet solutions, EtherCAT (orange line) is the winner when it comes to latency.  It is important to understand that two Ethernet frames must be sent per control loop iteration: one for the control message and one for the status message (see the article on [Communication Setup for Robotics](CommunicationSetup) for why control and status information must be transmitted in separate messages). That is why the graph and the "Sum" column of the table shows the sum of the two latencies, even for EtherCAT.
 
-However, there is one caveat: The EtherCAT controller must reside inside the MCU to enjoy the lowest latency. In this case, it should be easy to update the status message at the rate of the positioning loop (e.g. 10kHz) and have the EtherCAT peripheral grab the most recently published value when an Ethernet frame passes through. In contrast, if the EtherCAT controller is external and connected over SPI (red line), the latency introduced by the SPI transaction erases most of the EtherCAT advantage. Vendors will bring more MCUs with EtherCAT on the market, so using an external EtherCAT controller for the time being could be part of a longer-term strategy. EtherCAT is a winner if a very large number of nodes need to be connected (e.g. one bus that connects all limbs).
+However, there is one caveat: The EtherCAT controller must reside inside the MCU to enjoy the lowest latency. In this case, it should be feasible to update the status message at the rate of the positioning loop (e.g. 10kHz) and have the EtherCAT peripheral grab the most recently published value when an Ethernet frame passes through. In contrast, if the EtherCAT controller is external and connected over SPI (red line), the latency introduced by the SPI transaction erases most of the EtherCAT advantage. Vendors will bring more MCUs with EtherCAT on the market, so using an external EtherCAT controller for the time being could be part of a longer-term strategy. EtherCAT is also a winner if a very large number of nodes need to be connected (e.g. one bus that connects all limbs).
 
-The alternatives could be plain Ethernet setups: here, the challenge is that there are no 3-port switches with two 100Base-T1 ports readily available, let alone switches with two 1GBase-T1 ports. If there is sufficient physical space, a switch with external PHYs can be an option. If not, 3-port Etherent switches with integrated 100Base-T ports can be used at the cost of wiring two twisted pair lines between each pair of motor controller boards. Recall that the PHY delays for 100Base-T are much lower, so this solution has smaller delays.
-Amongst the examined solutions, 1G-BaseT1 (purple line) is the fastest and beats EtherCAT for a mid-sized number of nodes. The switched 100-BaseT1 solution (green line) is the slowest but conceptually simple, the switchless topology (brown line) is faster and beats external EtherCAT devices for limbs with up to 12 devices.
+The alternatives could be plain Ethernet setups: here, the challenge is that there are no 3-port switches with two 100Base-T1 ports readily available, let alone switches with two 1000Base-T1 ports. If there is sufficient physical space, a switch with external PHYs can be an option. If not, 3-port Etherent switches with integrated 100Base-T ports can be used at the cost of wiring two twisted pair lines between each pair of motor controller boards. Recall that the PHY delays for 100Base-T are much lower, so this solution has smaller delays.
+Amongst the examined solutions, 1000Base-T1 (purple line) is the fastest and beats EtherCAT for a mid-sized number of nodes. The switched 100Base-T1 solution (green line) is the slowest but conceptually simple, the switchless topology (brown line) is faster and beats external EtherCAT devices for limbs with up to 12 devices.
 
 For all plain Ethernet solutions, the MCU firmware must be able to send Ethernet frames at pre-determined times. In contrast, an EtherCAT controller's status message can be updated continuously without knowing when the actual statue message is being sent out. Future MCU Ethernet peripherals may contain Time-Sensitive Networking (TSN) features, especially the IEEE 802.1Qbv feature of allowing certain network traffic to be sent at a specific point in time. If this feature is realized inside the MCU, the message to be sent at that particular time can be updated continuously, so that the most recent status information is sent when the trigger time has arrived.
 
-Given that the software complexity of sending Ethernet frames at pre-determined times is required for all plain Ethernet setups, the switchless variant is only slightly more challenging in that sampling and sending out the status message are two rather than one action. The switchless implementation can be challenging hardware-wise.
-
+Given that the software complexity of sending Ethernet frames at pre-determined times is required for all plain Ethernet setups, the switchless variant is only slightly more challenging in that sampling and sending out the status message are two rather than one action. As noted earlier, the switchless implementation can be challenging hardware-wise.
